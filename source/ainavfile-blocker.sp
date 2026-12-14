@@ -40,7 +40,7 @@ public void OnPluginStart()
 	}
 
 	delete gamedata;
-	LogMessage("Detour enable for OnResourcePrecachedFullPath.");
+	LogMessage("Detour enabled for OnResourcePrecachedFullPath.");
 }
 
 public MRESReturn Detour_OnResourcePrecachedFullPath(Handle hParams)
