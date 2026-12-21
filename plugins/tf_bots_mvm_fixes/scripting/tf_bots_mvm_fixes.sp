@@ -49,7 +49,7 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
 
 	if (late)
 	{
-		for (int client = 1; i <= MaxClients; i++)
+		for (int client = 1; client <= MaxClients; client++)
 		{
 			if (IsClientInGame(client))
 			{
