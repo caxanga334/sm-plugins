@@ -6,7 +6,7 @@
 #pragma newdecls required
 #pragma semicolon 1
 
-#define PLUGIN_VERSION "1.3.0"
+#define PLUGIN_VERSION "1.3.1"
 
 DynamicHook g_mytouch;
 DynamicHook g_isbot;
@@ -41,10 +41,35 @@ public Plugin myinfo =
 
 public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max)
 {
-	if (GetEngineVersion() != Engine_TF2)
+	if (FindSendPropInfo("CTFGameRulesProxy", "m_bPlayingMannVsMachine") == -1)
 	{
-		strcopy(error, err_max, "This plugin is for Team Fortress 2 only!");
-		return APLRes_Failure;
+		strcopy(error, err_max, "This plugin is for Team Fortress 2 only.");
+		return APLRes_SilentFailure;
+	}
+
+	if (late)
+	{
+		for (int client = 1; i <= MaxClients; i++)
+		{
+			if (IsClientInGame(client))
+			{
+				OnClientPutInServer(client);
+			}
+		}
+
+		int entity = INVALID_ENT_REFERENCE;
+		
+		while((entity = FindEntityByClassname(entity, "tf_weapon_builder")) != INVALID_ENT_REFERENCE)
+		{
+			OnEntityCreated(entity, "tf_weapon_builder");
+		}
+
+		entity = INVALID_ENT_REFERENCE;
+		
+		while((entity = FindEntityByClassname(entity, "item_currencypack*")) != INVALID_ENT_REFERENCE)
+		{
+			OnEntityCreated(entity, "item_currencypack");
+		}
 	}
 
 	return APLRes_Success;
@@ -93,7 +118,6 @@ public void OnPluginStart()
 		SetFailState("Dynamic hook setup failed!");
 	}
 
-	LogMessage("Plugin gamedata is ok!");
 	g_bEnabled = false;
 
 	CreateConVar("sm_mvm_bots_fixes_version", PLUGIN_VERSION, "MvM RED bot fixes plugin version.", FCVAR_NOTIFY);
@@ -172,7 +196,14 @@ public void OnClientPutInServer(int client)
 		g_isbot.HookEntity(Hook_Post, client, Hook_IsBot_Post);
 		g_eventkilled.HookEntity(Hook_Pre, client, Hook_CTFPlayer_Event_Killed_Pre);
 		g_eventkilled.HookEntity(Hook_Post, client, Hook_CTFPlayer_Event_Killed_Post);
+		SDKHook(client, SDKHook_Spawn, OnBotPreSpawn);
 	}
+}
+
+Action OnBotPreSpawn(int entity)
+{
+	g_fakeIsBot[entity] = false;
+	return Plugin_Continue;
 }
 
 MRESReturn Hook_MyTouch_Pre(int pThis, DHookReturn hReturn, DHookParam hParams)
@@ -203,7 +234,8 @@ MRESReturn Hook_MyTouch_Post(int pThis, DHookReturn hReturn, DHookParam hParams)
 
 MRESReturn Hook_IsBot_Pre(int pThis, DHookReturn hReturn)
 {
-	if (IsValidEntity(pThis) && g_fakeIsBot[pThis])
+	// don't need to check if pThis is valid, this is a CBasePlayer function hook. It will always have a valid pThis.
+	if (g_fakeIsBot[pThis])
 	{
 		DHookSetReturn(hReturn, view_as<any>(false));
 		return MRES_Override;
@@ -214,7 +246,7 @@ MRESReturn Hook_IsBot_Pre(int pThis, DHookReturn hReturn)
 
 MRESReturn Hook_IsBot_Post(int pThis, DHookReturn hReturn)
 {
-	if (IsValidEntity(pThis) && g_fakeIsBot[pThis])
+	if (g_fakeIsBot[pThis])
 	{
 		DHookSetReturn(hReturn, view_as<any>(false));
 		return MRES_Override;
@@ -226,12 +258,9 @@ MRESReturn Hook_IsBot_Post(int pThis, DHookReturn hReturn)
 MRESReturn Hook_CTFPlayer_Event_Killed_Pre(int pThis, DHookReturn hReturn, DHookParam hParams)
 {
 	// this check might be not needed
-	if (IsValidEntity(pThis))
+	if (TF2_GetClientTeam(pThis) == TFTeam_Red)
 	{
-		if (TF2_GetClientTeam(pThis) == TFTeam_Red)
-		{
-			g_fakeIsBot[pThis] = true; // lie about being a bot
-		}
+		g_fakeIsBot[pThis] = true; // lie about being a bot
 	}
 
 	return MRES_Ignored;
@@ -239,13 +268,8 @@ MRESReturn Hook_CTFPlayer_Event_Killed_Pre(int pThis, DHookReturn hReturn, DHook
 
 MRESReturn Hook_CTFPlayer_Event_Killed_Post(int pThis, DHookReturn hReturn, DHookParam hParams)
 {
-	// this check might be not needed
-	if (IsValidEntity(pThis))
-	{
-		// don't bother with team checks here it doesn't matter
-		g_fakeIsBot[pThis] = false; // lie about being a bot
-	}
-
+	// don't bother with team checks here it doesn't matter
+	g_fakeIsBot[pThis] = false; // lie about being a bot
 	return MRES_Ignored;
 }
 
@@ -256,7 +280,8 @@ MRESReturn Hook_CTFWeaponBuilder_PrimaryAttack_Pre(int pThis)
 
 	// PrintToServer("Hook_CTFWeaponBuilder_PrimaryAttack_Pre %i %i %i", pThis, owner, state);
 
-	if (IsValidEntity(owner) && state == BS_PLACING && IsFakeClient(owner) && TF2_GetClientTeam(owner) == TFTeam_Red)
+	// weapons can be equipped on NPCs like NextBot, TF2 doesn't do it. This is more of a sanity check.
+	if (IsEntityAClient(owner) && IsValidEntity(owner) && state == BS_PLACING && IsFakeClient(owner) && TF2_GetClientTeam(owner) == TFTeam_Red)
 	{
 		g_fakeIsBot[owner] = true;
 	}
@@ -267,9 +292,9 @@ MRESReturn Hook_CTFWeaponBuilder_PrimaryAttack_Pre(int pThis)
 MRESReturn Hook_CTFWeaponBuilder_PrimaryAttack_Post(int pThis)
 {
 	int owner = GetEntPropEnt(pThis, Prop_Send, "m_hOwner");
-	int state = GetEntProp(pThis, Prop_Send, "m_iBuildState");
 
-	if (IsValidEntity(owner) && state == BS_PLACING && IsFakeClient(owner) && TF2_GetClientTeam(owner) == TFTeam_Red)
+	// don't care about the owner state, as long the index isn't out of bounds for the g_fakeIsBot array, set it to false
+	if (IsEntityAClient(owner) && g_fakeIsBot[owner])
 	{
 		g_fakeIsBot[owner] = false;
 	}
